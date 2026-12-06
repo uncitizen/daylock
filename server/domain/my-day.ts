@@ -8,6 +8,7 @@ import {
 import { addDays, startOfDay } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import type { MyDayPatchInput } from "../../packages/api-types";
+import { compareDue } from "../../src/lib/due-order";
 import { prisma } from "../db/client";
 import { materializeAllActiveRules, materializeOccurrencesForTask } from "./recurrence";
 
@@ -259,44 +260,14 @@ export async function getMyDay(userId: string, date: Date) {
         ];
       }),
   ].sort((a, b) => {
-    const now = new Date();
-    const todayStart = startOfDay(now);
-
-    // Helper to get the due date for sorting
-    const getDueDate = (item: typeof a | typeof b): Date | null => {
-      if (item.type === "occurrence" && item.dueSince) {
-        return new Date(item.dueSince);
+    const dueOf = (item: typeof a | typeof b) => {
+      if (item.type === "occurrence") {
+        return item.dueSince ? new Date(item.dueSince) : new Date(dateOnly);
       }
-      if (item.type === "flex" && item.dueAt) {
-        const dueDate = new Date(item.dueAt);
-        // Only consider it past due if it's before today
-        if (dueDate < todayStart) {
-          return dueDate;
-        }
-      }
+      if (item.type === "flex" && item.dueAt) return new Date(item.dueAt);
       return null;
     };
-
-    const aDueDate = getDueDate(a);
-    const bDueDate = getDueDate(b);
-
-    // Both are past due: sort by due date descending (most recently past due first)
-    if (aDueDate && bDueDate) {
-      return bDueDate.getTime() - aDueDate.getTime();
-    }
-
-    // Only a is past due: a comes first
-    if (aDueDate) {
-      return -1;
-    }
-
-    // Only b is past due: b comes first
-    if (bDueDate) {
-      return 1;
-    }
-
-    // Neither is past due: maintain original order
-    return 0;
+    return compareDue(dueOf(a), dueOf(b), userTz, dateStr);
   });
 
   const suggestions = calendarEvents

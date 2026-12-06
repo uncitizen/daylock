@@ -24,6 +24,7 @@ import {
   type Suggestion,
   type TimelineItem,
 } from "@/lib/client-api";
+import { calendarKey, compareDue, dueBucket } from "@/lib/due-order";
 
 type PinnableCatalogTask = StreamTask & {
   streamName: string;
@@ -84,29 +85,13 @@ function pinDue(t: { dueAt?: string | null; nextDueAt?: string | null }) {
   return t.dueAt ?? t.nextDueAt ?? null;
 }
 
-/** 0 due today, 1 overdue or ready rolling, 2 later, 3 undated. Due today stays above the backlog. */
-function pinBucket(t: { dueAt?: string | null; nextDueAt?: string | null; rollingDue?: boolean }) {
+function pinDueDate(t: { dueAt?: string | null; nextDueAt?: string | null }) {
   const due = pinDue(t);
-  const d = due ? new Date(due) : null;
-  if (d && isToday(d)) return 0;
-  if (d && isBefore(d, startOfDay(new Date()))) return 1;
-  if (t.rollingDue) return 1;
-  if (d) return 2;
-  return 3;
+  return due ? new Date(due) : null;
 }
 
-function compareFindPin<T extends { dueAt?: string | null; nextDueAt?: string | null; rollingDue?: boolean }>(
-  a: T,
-  b: T,
-) {
-  const ba = pinBucket(a);
-  const bb = pinBucket(b);
-  if (ba !== bb) return ba - bb;
-  const da = pinDue(a) ? new Date(pinDue(a)!).getTime() : 0;
-  const db = pinDue(b) ? new Date(pinDue(b)!).getTime() : 0;
-  if (ba === 1) return db - da;
-  if (ba === 0 || ba === 2) return da - db;
-  return 0;
+function viewerZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 const HABIT_REASONS = [
@@ -466,23 +451,30 @@ export default function MyDayPage() {
             streamColor: t.list.color,
             isInbox: t.list.isInbox,
           }));
-    return [...rows].sort(compareFindPin);
+    const zone = viewerZone();
+    const todayKey = calendarKey(new Date(), zone);
+    return [...rows].sort((a, b) => compareDue(pinDueDate(a), pinDueDate(b), zone, todayKey));
   }, [streamBoard, pinnableCatalog, flexAvailable, timeline]);
 
-  const plannedToday = findPinRows.filter((t) => pinBucket(t) === 0);
-  const dueTodayCount = plannedToday.length;
-  const visiblePins = findPinRows.slice(0, Math.max(12, dueTodayCount));
+  const pinZone = viewerZone();
+  const pinTodayKey = calendarKey(new Date(), pinZone);
+  // Due today, then overdue from most recent backward. Later and undated stay in search.
+  const visiblePins = findPinRows.filter(
+    (t) => dueBucket(pinDueDate(t), pinZone, pinTodayKey) <= 1,
+  );
 
   const searchHits = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
     if (!q) return [] as PinnableCatalogTask[];
+    const zone = viewerZone();
+    const todayKey = calendarKey(new Date(), zone);
     return pinnableCatalog
       .filter(
         (t) =>
           t.title.toLowerCase().includes(q) ||
           t.streamName.toLowerCase().includes(q),
       )
-      .sort(compareFindPin)
+      .sort((a, b) => compareDue(pinDueDate(a), pinDueDate(b), zone, todayKey))
       .slice(0, 24);
   }, [pinnableCatalog, taskSearch]);
 
@@ -656,41 +648,6 @@ export default function MyDayPage() {
         </p>
       )}
       {syncMsg && <p className="text-sm text-ok">{syncMsg}</p>}
-
-      {!loading && plannedToday.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold">
-            Planned for today
-          </h2>
-          <ul className="space-y-2">
-            {plannedToday.map((t) => (
-              <li
-                key={t.id}
-                className="flex items-center justify-between gap-2 border-l-4 border-accent bg-accent-soft/40 px-4 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <TaskTitle
-                    taskId={t.id}
-                    title={t.title}
-                    className="font-medium"
-                    onRenamed={(next) => applyRename(t.id, next)}
-                    onError={setError}
-                  />
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    {!t.isInbox && t.streamColor && (
-                      <StreamTag name={t.streamName} color={t.streamColor} />
-                    )}
-                    {t.isInbox && <span className="text-muted">Inbox</span>}
-                    {t.repeatMode === "rolling" && <span className="text-muted">Rolling</span>}
-                    <ScheduledDate dueAt={pinDue(t)} />
-                  </div>
-                </div>
-                {pinRowActions(t.id, { canComplete: t.kind === "flex" })}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       {loading ? (
         <p className="text-muted">Loading…</p>
@@ -1095,7 +1052,7 @@ export default function MyDayPage() {
                 <li
                   key={t.id}
                   className={`flex items-center justify-between gap-2 py-2 ${
-                    pinBucket(t) === 0
+                    dueBucket(pinDueDate(t), pinZone, pinTodayKey) === 0
                       ? "border-l-4 border-accent bg-accent-soft/40 px-3"
                       : "border-b border-line/60"
                   }`}
