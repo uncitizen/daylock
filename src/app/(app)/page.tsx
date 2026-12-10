@@ -25,6 +25,7 @@ import {
   type TimelineItem,
 } from "@/lib/client-api";
 import { calendarKey, compareDue, dueBucket } from "@/lib/due-order";
+import { suggestForToday } from "@/lib/suggest-today";
 
 type PinnableCatalogTask = StreamTask & {
   streamName: string;
@@ -478,6 +479,23 @@ export default function MyDayPage() {
   const visiblePins = findPinRows.filter(
     (t) => dueBucket(pinDueDate(t), pinZone, pinTodayKey) <= 1,
   );
+  const suggestedToday: PinCandidate[] = streamBoard
+    ? suggestForToday(
+        streamBoard.streams,
+        new Set([...visiblePins.map((t) => t.id), ...onMyDayIds]),
+      ).map((t) => ({
+        id: t.id,
+        title: t.title,
+        dueAt: t.dueAt,
+        nextDueAt: t.nextDueAt,
+        rollingDue: t.rollingDue,
+        kind: t.kind,
+        repeatMode: t.repeatMode,
+        streamName: t.streamName,
+        streamColor: t.streamColor,
+        isInbox: false,
+      }))
+    : [];
 
   const searchHits = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
@@ -539,6 +557,33 @@ export default function MyDayPage() {
     if (mode === "habit") return "Habit";
     if (mode === "rolling") return "Picked up · rolling";
     return "Calendar";
+  }
+
+  function pinRow(t: PinCandidate, accent: boolean) {
+    return (
+      <li
+        key={t.id}
+        className={`flex items-center justify-between gap-2 py-2 ${
+          accent ? "border-l-4 border-accent bg-accent-soft/40 px-3" : "border-b border-line/60"
+        }`}
+      >
+        <div className="min-w-0 flex-1">
+          <TaskTitle
+            taskId={t.id}
+            title={t.title}
+            onRenamed={(next) => applyRename(t.id, next)}
+            onError={setError}
+          />
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {!t.isInbox && t.streamColor && <StreamTag name={t.streamName} color={t.streamColor} />}
+            {t.isInbox && <span className="text-muted">Inbox</span>}
+            {t.repeatMode === "rolling" && <span className="text-muted">Rolling</span>}
+            <ScheduledDate dueAt={pinDue(t)} />
+          </div>
+        </div>
+        {pinRowActions(t.id, { canComplete: t.kind === "flex" })}
+      </li>
+    );
   }
 
   function pinRowActions(taskId: string, opts?: { canComplete?: boolean }) {
@@ -1012,7 +1057,7 @@ export default function MyDayPage() {
         </section>
       )}
 
-      {!loading && (findPinRows.length > 0 || taskSearch.trim()) && (
+      {!loading && (findPinRows.length > 0 || suggestedToday.length > 0 || taskSearch.trim()) && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold">
@@ -1063,43 +1108,27 @@ export default function MyDayPage() {
               </ul>
             )
           ) : (
-            <ul className="space-y-2">
-              {visiblePins.map((t) => (
-                <li
-                  key={t.id}
-                  className={`flex items-center justify-between gap-2 py-2 ${
-                    dueBucket(pinDueDate(t), pinZone, pinTodayKey) === 0
-                      ? "border-l-4 border-accent bg-accent-soft/40 px-3"
-                      : "border-b border-line/60"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <TaskTitle
-                      taskId={t.id}
-                      title={t.title}
-                      onRenamed={(next) => applyRename(t.id, next)}
-                      onError={setError}
-                    />
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      {!t.isInbox && t.streamColor && (
-                        <StreamTag name={t.streamName} color={t.streamColor} />
-                      )}
-                      {t.isInbox && <span className="text-muted">Inbox</span>}
-                      {t.repeatMode === "rolling" && (
-                        <span className="text-muted">Rolling</span>
-                      )}
-                      <ScheduledDate dueAt={pinDue(t)} />
-                    </div>
-                  </div>
-                  {pinRowActions(t.id, { canComplete: t.kind === "flex" })}
-                </li>
-              ))}
-              {visiblePins.length === 0 && (
-                <p className="text-sm text-muted">
-                  Search above to pin a task from any stream.
-                </p>
+            <>
+              <ul className="space-y-2">
+                {visiblePins.map((t) =>
+                  pinRow(t, dueBucket(pinDueDate(t), pinZone, pinTodayKey) === 0),
+                )}
+              </ul>
+              {suggestedToday.length > 0 && (
+                <>
+                  {visiblePins.length > 0 && <hr className="border-line" />}
+                  <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    Suggested tasks for today
+                  </h3>
+                  <ul className="space-y-2">
+                    {suggestedToday.map((t) => pinRow(t, false))}
+                  </ul>
+                </>
               )}
-            </ul>
+              {visiblePins.length === 0 && suggestedToday.length === 0 && (
+                <p className="text-sm text-muted">Search above to pin a task from any stream.</p>
+              )}
+            </>
           )}
         </section>
       )}
