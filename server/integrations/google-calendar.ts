@@ -69,6 +69,32 @@ function allDayInstant(dateStr: string, timeZone: string) {
   return fromZonedTime(`${dateStr}T00:00:00.000`, timeZone);
 }
 
+async function listEventsInWindow(
+  calendar: calendar_v3.Calendar,
+  calendarId: string,
+  timeMin: Date,
+  timeMax: Date,
+) {
+  const events: calendar_v3.Schema$Event[] = [];
+  let pageToken: string | undefined;
+  do {
+    const res = await calendar.events.list({
+      calendarId,
+      timeMin: timeMin.toISOString(),
+      timeMax: timeMax.toISOString(),
+      singleEvents: true,
+      orderBy: "startTime",
+      maxResults: 250,
+      pageToken,
+    });
+    for (const ev of res.data.items ?? []) {
+      if (ev.id && ev.start && ev.end) events.push(ev);
+    }
+    pageToken = res.data.nextPageToken ?? undefined;
+  } while (pageToken);
+  return events;
+}
+
 export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
   const calendar = await getAuthedCalendar(userId);
   if (!calendar) {
@@ -105,6 +131,7 @@ export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
   }
   
   let synced = 0;
+  let fetchFailed = false;
   const allEvents: calendar_v3.Schema$Event[] = [];
 
   // Fetch events from all calendars
@@ -130,19 +157,11 @@ export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
     console.log(`[syncGoogleCalendar] Fetching events from calendar: ${cal.summary} (${cal.id})`);
     
     try {
-      const res = await calendar.events.list({
-        calendarId: cal.id,
-        timeMin: timeMin.toISOString(),
-        timeMax: timeMax.toISOString(),
-        singleEvents: true,
-        orderBy: "startTime",
-        maxResults: 250,
-      });
-
-      const events = res.data.items ?? [];
+      const events = await listEventsInWindow(calendar, cal.id, timeMin, timeMax);
       console.log(`[syncGoogleCalendar] Found ${events.length} events in ${cal.summary}`);
-      allEvents.push(...events.filter((ev) => ev.id && ev.start && ev.end));
+      allEvents.push(...events);
     } catch (err) {
+      fetchFailed = true;
       console.error(`[syncGoogleCalendar] Failed to fetch events from calendar ${cal.id}:`, err);
       // Continue with other calendars even if one fails
     }
@@ -198,15 +217,21 @@ export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
 
   // Drop cache rows Google no longer returns in this window (deleted / moved).
   // Half-open overlap: start < timeMax && end > timeMin (all-day end is exclusive).
-  const staleWhere = {
-    userId,
-    start: { lt: timeMax },
-    end: { gt: timeMin },
-    ...(seenIds.length > 0 ? { googleEventId: { notIn: seenIds } } : {}),
-  };
-  const removed = await prisma.calendarEventCache.deleteMany({ where: staleWhere });
-  if (removed.count > 0) {
-    console.log(`[syncGoogleCalendar] Removed ${removed.count} stale cached events`);
+  // A failed calendar list is incomplete — deleting the rest would wipe today's
+  // events that we simply didn't fetch.
+  if (fetchFailed) {
+    console.log("[syncGoogleCalendar] Skipping stale deletion because a calendar fetch failed");
+  } else {
+    const staleWhere = {
+      userId,
+      start: { lt: timeMax },
+      end: { gt: timeMin },
+      ...(seenIds.length > 0 ? { googleEventId: { notIn: seenIds } } : {}),
+    };
+    const removed = await prisma.calendarEventCache.deleteMany({ where: staleWhere });
+    if (removed.count > 0) {
+      console.log(`[syncGoogleCalendar] Removed ${removed.count} stale cached events`);
+    }
   }
 
   return { synced, error: null };

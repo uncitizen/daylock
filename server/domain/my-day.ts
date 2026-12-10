@@ -260,6 +260,14 @@ export async function getMyDay(userId: string, date: Date) {
         ];
       }),
   ].sort((a, b) => {
+    // Calendar rows have no due date, so due-sorting filed them as "later"
+    // and buried today's meetings under overdue tasks.
+    if (a.type === "calendar" && b.type === "calendar") {
+      return new Date(a.start).getTime() - new Date(b.start).getTime();
+    }
+    if (a.type === "calendar") return -1;
+    if (b.type === "calendar") return 1;
+
     const dueOf = (item: typeof a | typeof b) => {
       if (item.type === "occurrence") {
         return item.dueSince ? new Date(item.dueSince) : new Date(dateOnly);

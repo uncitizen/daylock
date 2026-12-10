@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   differenceInCalendarDays,
   format,
@@ -123,7 +123,7 @@ export default function MyDayPage() {
   const [streamBoard, setStreamBoard] = useState<StreamsBoard | null>(null);
   const [taskSearch, setTaskSearch] = useState("");
 
-  async function reload(quiet = false) {
+  const reload = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     setError(null);
     try {
@@ -145,11 +145,27 @@ export default function MyDayPage() {
     } finally {
       if (!quiet) setLoading(false);
     }
-  }
+  }, [date]);
 
   useEffect(() => {
-    void reload();
-  }, [date]);
+    let cancelled = false;
+    void (async () => {
+      await reload();
+      if (cancelled) return;
+      // Cache can lag Google. Refresh in the background so today's events
+      // show up without a manual sync.
+      try {
+        const result = await clientApi.syncCalendar();
+        if (cancelled || result.error) return;
+        await reload(true);
+      } catch {
+        // Keep the cached day if Google is unreachable.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [reload]);
 
   async function completeOccurrence(taskId: string, occurrenceId: string) {
     setTimeline((prev) =>
