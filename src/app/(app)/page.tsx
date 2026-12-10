@@ -94,6 +94,14 @@ function viewerZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+function calendarSyncError(error?: string | null) {
+  if (error === "NO_TOKEN") return "Sign in with Google to sync calendar.";
+  if (error === "INSUFFICIENT_SCOPE" || error === "NEED_REAUTH") {
+    return "Please sign out and sign back in to grant calendar access.";
+  }
+  return null;
+}
+
 const HABIT_REASONS = [
   { id: "tired", label: "Didn’t sleep enough" },
   { id: "no_time", label: "No time" },
@@ -127,7 +135,7 @@ export default function MyDayPage() {
     if (!quiet) setLoading(true);
     setError(null);
     try {
-      const data = await clientApi.myDay(date);
+      const data = await clientApi.myDay(date, viewerZone());
       setTimeline(data.timeline);
       setSuggestions(data.suggestions);
       setFlexAvailable(data.flexAvailable);
@@ -155,8 +163,16 @@ export default function MyDayPage() {
       // Cache can lag Google. Refresh in the background so today's events
       // show up without a manual sync.
       try {
-        const result = await clientApi.syncCalendar();
-        if (cancelled || result.error) return;
+        const result = await clientApi.syncCalendar(viewerZone());
+        if (cancelled) return;
+        const syncError = calendarSyncError(result.error);
+        if (syncError) {
+          setError(syncError);
+          return;
+        }
+        if (!result.synced) {
+          setSyncMsg("Google Calendar returned no events for this period.");
+        }
         await reload(true);
       } catch {
         // Keep the cached day if Google is unreachable.
@@ -382,13 +398,10 @@ export default function MyDayPage() {
   async function syncCalendar() {
     setSyncMsg(null);
     try {
-      const result = await clientApi.syncCalendar();
-      if (result.error === "NO_TOKEN") {
-        setError("Sign in with Google to sync calendar.");
-        return;
-      }
-      if (result.error === "INSUFFICIENT_SCOPE") {
-        setError("Please sign out and sign back in to grant calendar access.");
+      const result = await clientApi.syncCalendar(viewerZone());
+      const syncError = calendarSyncError(result.error);
+      if (syncError) {
+        setError(syncError);
         return;
       }
       setSyncMsg(`Synced ${result.synced} events`);

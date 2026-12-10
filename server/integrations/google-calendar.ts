@@ -38,8 +38,44 @@ export async function upsertGoogleCalendarTokens(
   });
 }
 
-async function getAuthedCalendar(userId: string) {
+function isValidTimeZone(timeZone: string) {
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function loadCalendarCredentials(userId: string) {
   const stored = await prisma.googleCalendarToken.findUnique({ where: { userId } });
+  if (stored?.accessToken && stored.refreshToken) return stored;
+
+  // Auth.js keeps the Google refresh token on Account. The calendar row can
+  // miss it, and then an expired access token can never be renewed.
+  const account = await prisma.account.findFirst({
+    where: { userId, provider: "google" },
+    select: {
+      access_token: true,
+      refresh_token: true,
+      expires_at: true,
+      scope: true,
+    },
+  });
+  if (!account?.access_token && !stored?.accessToken) return stored;
+  if (!account?.access_token) return stored;
+
+  await upsertGoogleCalendarTokens(userId, {
+    access_token: account.access_token,
+    refresh_token: account.refresh_token ?? stored?.refreshToken,
+    expiry_date: account.expires_at ? account.expires_at * 1000 : stored?.expiresAt?.getTime(),
+    scope: account.scope ?? stored?.scope,
+  });
+  return prisma.googleCalendarToken.findUnique({ where: { userId } });
+}
+
+async function getAuthedCalendar(userId: string) {
+  const stored = await loadCalendarCredentials(userId);
   if (!stored?.accessToken) return null;
 
   const client = oauthClient();
@@ -95,35 +131,61 @@ async function listEventsInWindow(
   return events;
 }
 
-export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
+export async function syncGoogleCalendar(
+  userId: string,
+  daysAhead = 14,
+  timeZone?: string | null,
+) {
   const calendar = await getAuthedCalendar(userId);
   if (!calendar) {
     return { synced: 0, error: "NO_TOKEN" as const };
   }
+  const gcal = calendar;
 
-  const userTz = await userTimezone(userId);
+  let userTz = await userTimezone(userId);
+  if (timeZone && isValidTimeZone(timeZone) && timeZone !== userTz) {
+    userTz = timeZone;
+    await prisma.user.update({ where: { id: userId }, data: { timezone: timeZone } });
+  }
 
   // Sync window in the user's local day, not the server's UTC midnight.
-  const todayKey = new Intl.DateTimeFormat("en-CA", {
+  const todayKey = new Intl.DateTimeFormat("en-US", {
     timeZone: userTz,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date()); // en-CA → YYYY-MM-DD
-  const timeMin = allDayInstant(todayKey, userTz);
-  const [y, m, d] = todayKey.split("-").map(Number);
+  })
+    .formatToParts(new Date())
+    .reduce<Record<string, string>>((acc, part) => {
+      if (part.type !== "literal") acc[part.type] = part.value;
+      return acc;
+    }, {});
+  const todayDate = `${todayKey.year}-${todayKey.month}-${todayKey.day}`;
+  const timeMin = allDayInstant(todayDate, userTz);
+  const [y, m, d] = todayDate.split("-").map(Number);
   const endKey = new Date(Date.UTC(y, m - 1, d + daysAhead)).toISOString().slice(0, 10);
   const timeMax = allDayInstant(endKey, userTz);
 
-  // Get all calendars the user has access to
+  // Get all calendars the user has access to, including ones hidden in the
+  // Google Calendar sidebar. `primary` is always fetched too — calendarList
+  // sometimes omits it or returns it under an email id that comes back empty.
   let calendars;
   try {
-    const calendarList = await calendar.calendarList.list();
+    const calendarList = await gcal.calendarList.list({
+      showHidden: true,
+      maxResults: 250,
+    });
     calendars = calendarList.data.items ?? [];
     console.log(`[syncGoogleCalendar] Found ${calendars.length} calendars`);
-  } catch (err: any) {
-    // Check if this is an insufficient scope error
-    if (err.code === 403 || err.message?.includes("insufficient authentication scopes")) {
+  } catch (err: unknown) {
+    const e = err as { code?: number; message?: string; response?: { status?: number } };
+    const status = e.code ?? e.response?.status;
+    const message = e.message ?? "";
+    if (status === 401 || message.includes("invalid_grant") || message.includes("Invalid Credentials")) {
+      console.error("[syncGoogleCalendar] Calendar token needs re-auth");
+      return { synced: 0, error: "NEED_REAUTH" as const };
+    }
+    if (status === 403 || message.includes("insufficient authentication scopes")) {
       console.error("[syncGoogleCalendar] Insufficient scope - user needs to re-authenticate");
       return { synced: 0, error: "INSUFFICIENT_SCOPE" as const };
     }
@@ -133,10 +195,28 @@ export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
   let synced = 0;
   let fetchFailed = false;
   const allEvents: calendar_v3.Schema$Event[] = [];
+  const seenEventIds = new Set<string>();
+
+  async function collect(calendarId: string, label: string) {
+    try {
+      const events = await listEventsInWindow(gcal, calendarId, timeMin, timeMax);
+      console.log(`[syncGoogleCalendar] Found ${events.length} events in ${label}`);
+      for (const ev of events) {
+        if (!ev.id || seenEventIds.has(ev.id)) continue;
+        seenEventIds.add(ev.id);
+        allEvents.push(ev);
+      }
+    } catch (err) {
+      fetchFailed = true;
+      console.error(`[syncGoogleCalendar] Failed to fetch events from calendar ${calendarId}:`, err);
+    }
+  }
+
+  await collect("primary", "primary");
 
   // Fetch events from all calendars
   for (const cal of calendars) {
-    if (!cal.id) continue;
+    if (!cal.id || cal.primary) continue;
     
     // Skip calendars that have limited access
     if (cal.accessRole === "freeBusyReader") {
@@ -155,16 +235,7 @@ export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
     // might have selected=undefined or false but still contain events we want to sync
 
     console.log(`[syncGoogleCalendar] Fetching events from calendar: ${cal.summary} (${cal.id})`);
-    
-    try {
-      const events = await listEventsInWindow(calendar, cal.id, timeMin, timeMax);
-      console.log(`[syncGoogleCalendar] Found ${events.length} events in ${cal.summary}`);
-      allEvents.push(...events);
-    } catch (err) {
-      fetchFailed = true;
-      console.error(`[syncGoogleCalendar] Failed to fetch events from calendar ${cal.id}:`, err);
-      // Continue with other calendars even if one fails
-    }
+    await collect(cal.id, cal.summary ?? cal.id);
   }
   
   console.log(`[syncGoogleCalendar] Total events collected: ${allEvents.length}`);
@@ -219,8 +290,12 @@ export async function syncGoogleCalendar(userId: string, daysAhead = 14) {
   // Half-open overlap: start < timeMax && end > timeMin (all-day end is exclusive).
   // A failed calendar list is incomplete — deleting the rest would wipe today's
   // events that we simply didn't fetch.
-  if (fetchFailed) {
-    console.log("[syncGoogleCalendar] Skipping stale deletion because a calendar fetch failed");
+  // An empty result is how a bad token or an empty first page used to erase
+  // the cached day. Only drop rows when Google actually returned events.
+  if (fetchFailed || seenIds.length === 0) {
+    console.log(
+      `[syncGoogleCalendar] Skipping stale deletion (fetchFailed=${fetchFailed}, seen=${seenIds.length})`,
+    );
   } else {
     const staleWhere = {
       userId,
