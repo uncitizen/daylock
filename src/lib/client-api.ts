@@ -1,6 +1,7 @@
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
+    cache: "no-store",
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
@@ -14,14 +15,18 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const clientApi = {
-  myDay: (date: string) =>
+  myDay: (date: string, timeZone?: string) =>
     api<{
       timeline: TimelineItem[];
       suggestions: Suggestion[];
       flexAvailable: FlexTask[];
       streams: { id: string; name: string; color: string | null }[];
       completed: CompletedItem[];
-    }>(`/api/v1/my-day?date=${date}`),
+    }>(
+      `/api/v1/my-day?date=${date}${
+        timeZone ? `&timeZone=${encodeURIComponent(timeZone)}` : ""
+      }`,
+    ),
   patchMyDay: (body: unknown) =>
     api(`/api/v1/my-day`, { method: "PATCH", body: JSON.stringify(body) }),
   inbox: () =>
@@ -114,9 +119,10 @@ export const clientApi = {
     api("/api/v1/goals", { method: "POST", body: JSON.stringify({ listId, title }) }),
   updateGoal: (id: string, body: { title?: string; archived?: true }) =>
     api(`/api/v1/goals/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  syncCalendar: () =>
+  syncCalendar: (timeZone?: string) =>
     api<{ synced: number; error?: string | null }>("/api/v1/sync/google-calendar", {
       method: "POST",
+      body: JSON.stringify({ timeZone: timeZone ?? null }),
     }),
   // Templates
   getTemplates: () => api<{ templates: Template[] }>("/api/v1/templates"),

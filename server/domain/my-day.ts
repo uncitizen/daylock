@@ -6,7 +6,7 @@ import {
   type List,
 } from "@prisma/client";
 import { addDays, startOfDay } from "date-fns";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { fromZonedTime } from "date-fns-tz";
 import type { MyDayPatchInput } from "../../packages/api-types";
 import { compareDue } from "../../src/lib/due-order";
 import { prisma } from "../db/client";
@@ -25,9 +25,25 @@ function streamInfo(list: List) {
   };
 }
 
-/** Calendar date YYYY-MM-DD the API meant (UTC date parts from YYYY-MM-DDT00:00:00). */
+/**
+ * Calendar date YYYY-MM-DD the caller meant. The API builds
+ * `new Date("YYYY-MM-DDT00:00:00")`, which is local midnight. Reading UTC
+ * parts on a server east of UTC turns that into yesterday, so today is empty.
+ */
 function calendarDateKey(date: Date) {
-  return formatInTimeZone(date, "UTC", "yyyy-MM-dd");
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function isValidTimeZone(timeZone: string) {
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Midnight–end of that calendar date in the user's timezone, as UTC instants. */
@@ -38,13 +54,19 @@ function zonedDayBounds(dateStr: string, timeZone: string) {
   };
 }
 
-export async function getMyDay(userId: string, date: Date) {
+export async function getMyDay(userId: string, date: Date, timeZone?: string | null) {
   // Get user's timezone for proper date interpretation
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { timezone: true },
   });
-  const userTz = user?.timezone ?? "America/New_York";
+  let userTz = user?.timezone ?? "America/New_York";
+  // The browser zone is the day the user is looking at. The stored zone can
+  // be a default that doesn't match, which puts today's meetings outside the query.
+  if (timeZone && isValidTimeZone(timeZone) && timeZone !== userTz) {
+    userTz = timeZone;
+    await prisma.user.update({ where: { id: userId }, data: { timezone: timeZone } });
+  }
 
   // date-only key for @db.Date fields (occurrences / myDayItem)
   const dateStr = calendarDateKey(date);
