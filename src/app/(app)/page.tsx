@@ -25,6 +25,7 @@ import {
   type TimelineItem,
 } from "@/lib/client-api";
 import { calendarKey, compareDue, dueBucket } from "@/lib/due-order";
+import { monthDayLabel, storedDate } from "@/lib/month-day";
 
 type PinnableCatalogTask = StreamTask & {
   streamName: string;
@@ -743,11 +744,24 @@ export default function MyDayPage() {
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold uppercase tracking-wide">
                         {streamLabel(item)}
-                        {modeLabel(item.mode)}
-                        {item.hard ? " · hard" : " · soft"}
-                        {item.dueSince
-                          ? ` · due since ${format(new Date(item.dueSince), "MMM d")}`
-                          : ""}
+                        {item.byMonthDay ? (
+                          <>
+                            {monthDayLabel(item.byMonthDay, item.interval)}
+                            {item.dueSince && (
+                              <span className="text-danger">
+                                {` · overdue since ${format(storedDate(item.dueSince), "MMM d")}`}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {modeLabel(item.mode)}
+                            {item.hard ? " · hard" : " · soft"}
+                            {item.dueSince
+                              ? ` · due since ${format(new Date(item.dueSince), "MMM d")}`
+                              : ""}
+                          </>
+                        )}
                       </p>
                       <h2 className="font-semibold">
                         <TaskTitle
@@ -763,7 +777,9 @@ export default function MyDayPage() {
                           ? `${timeLabel(item.scheduledStart)}${
                               item.scheduledEnd ? `–${timeLabel(item.scheduledEnd)}` : ""
                             }`
-                          : "Today"}
+                          : item.byMonthDay && item.dueSince
+                            ? "Overdue"
+                            : "Today"}
                         {item.status !== "pending" ? ` · ${item.status}` : ""}
                       </p>
                       {streamPicker(item.taskId, item.listId)}

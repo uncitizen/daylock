@@ -7,11 +7,13 @@ import {
 } from "@prisma/client";
 import { addDays, format, parseISO, startOfDay } from "date-fns";
 import type { CreateTaskInput, UpdateTaskInput } from "../../packages/api-types";
+import { isMonthDayRule, nextMonthDay } from "../../src/lib/month-day";
 import { prisma } from "../db/client";
 import {
   completeOccurrenceAndAdvance,
   materializeOccurrencesForTask,
   nextMatchingDate,
+  recurrenceToday,
   skipOccurrenceAndAdvance,
   type SkipAction,
 } from "./recurrence";
@@ -106,6 +108,7 @@ function resolveRecurrenceMode(
   input: NonNullable<CreateTaskInput["recurrence"]>,
 ): RecurrenceMode {
   if (input.mode) return input.mode as RecurrenceMode;
+  if (input.frequency === "monthly" && input.byMonthDay) return "fixed";
   if (input.skippable === false || (input.alarmPolicy && input.alarmPolicy !== "none")) {
     return "fixed";
   }
@@ -122,12 +125,20 @@ function recurrenceCreateData(
     mode === "habit"
       ? AlarmPolicy.none
       : (input.alarmPolicy ?? AlarmPolicy.none);
-  const today = opts.from ?? startOfDay(new Date());
+  const byMonthDay =
+    mode === "fixed" && input.frequency === "monthly" && input.byMonthDay
+      ? Math.trunc(Number(input.byMonthDay))
+      : null;
+  if (byMonthDay !== null && !(byMonthDay >= 1 && byMonthDay <= 31)) {
+    throw new Error("INVALID_BY_MONTH_DAY");
+  }
+  const today = opts.from ?? (byMonthDay ? recurrenceToday() : startOfDay(new Date()));
 
   const pseudoRule = {
     frequency: input.frequency,
     interval: input.interval ?? 1,
     byWeekday: input.byWeekday ?? [],
+    byMonthDay,
     mode,
     createdAt: opts.createdAt ?? new Date(),
     id: "",
@@ -146,6 +157,8 @@ function recurrenceCreateData(
   let nextDueAt = today;
   if (input.nextDueAt) {
     nextDueAt = startOfDay(new Date(input.nextDueAt));
+    // An explicit start date means "first chosen day on or after this".
+    if (byMonthDay) nextDueAt = nextMonthDay(byMonthDay, nextDueAt);
   } else if (mode === "habit" || mode === "fixed") {
     nextDueAt = nextMatchingDate(pseudoRule, today);
   }
@@ -155,6 +168,7 @@ function recurrenceCreateData(
     frequency: input.frequency,
     interval: input.interval ?? 1,
     byWeekday: input.byWeekday ?? [],
+    byMonthDay,
     skippable,
     alarmPolicy,
     windowStart: input.windowStart ?? null,
@@ -225,7 +239,7 @@ export async function updateTask(taskId: string, input: UpdateTaskInput) {
     data.kind = TaskKind.template;
     const existingRule = await prisma.recurrenceRule.findUnique({ where: { taskId } });
     // Don't reopen today's occurrence if it's already done or skipped.
-    const today = startOfDay(new Date());
+    const today = input.recurrence.byMonthDay ? recurrenceToday() : startOfDay(new Date());
     const closedToday = await prisma.taskOccurrence.findFirst({
       where: {
         taskId,
@@ -246,6 +260,17 @@ export async function updateTask(taskId: string, input: UpdateTaskInput) {
           ? existingRule.nextDueAt
           : from;
     }
+    // Editing other details of a day-of-month repeat keeps its place, overdue included.
+    if (
+      rec.byMonthDay &&
+      !input.recurrence.nextDueAt &&
+      existingRule?.nextDueAt &&
+      isMonthDayRule(existingRule) &&
+      existingRule.byMonthDay === rec.byMonthDay &&
+      existingRule.interval === rec.interval
+    ) {
+      rec.nextDueAt = existingRule.nextDueAt;
+    }
     data.recurrenceRule = {
       upsert: {
         create: rec,
@@ -254,6 +279,7 @@ export async function updateTask(taskId: string, input: UpdateTaskInput) {
           frequency: rec.frequency,
           interval: rec.interval,
           byWeekday: rec.byWeekday,
+          byMonthDay: rec.byMonthDay,
           skippable: rec.skippable,
           alarmPolicy: rec.alarmPolicy,
           windowStart: rec.windowStart,
@@ -322,6 +348,12 @@ export async function completeFlexTask(taskId: string) {
     await dropMyDayPinsForTask(taskId, tx);
     return task;
   });
+}
+
+/** Complete the open occurrence of a task; null when nothing is due. */
+export async function completeOpenOccurrence(taskId: string) {
+  const occ = await materializeOccurrencesForTask(taskId);
+  return occ ? completeOccurrenceAndAdvance(occ.id) : null;
 }
 
 export async function completeOccurrence(occurrenceId: string) {

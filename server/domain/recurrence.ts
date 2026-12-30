@@ -10,9 +10,21 @@ import {
   startOfDay,
 } from "date-fns";
 import { toZonedTime } from "date-fns-tz";
+import { advanceMonthDay, isMonthDayRule, nextMonthDay } from "../../src/lib/month-day";
 import { prisma } from "../db/client";
 
 const OPEN_STATUSES: Array<"pending" | "snoozed"> = ["pending", "snoozed"];
+
+/** Start of the user's current day, in the same zone materialization uses. */
+export function recurrenceToday() {
+  return startOfDay(toZonedTime(new Date(), "America/New_York"));
+}
+
+/** Next slot for a day-of-month rule, counted from the slot being closed. */
+function nextMonthDayCycle(rule: RecurrenceRule, occ: { date: Date; dueSince: Date | null }) {
+  const anchor = startOfDay(occ.dueSince ?? occ.date);
+  return advanceMonthDay(rule.byMonthDay!, rule.interval, anchor, recurrenceToday());
+}
 
 function parseWindowTime(base: Date, hhmm: string | null | undefined) {
   if (!hhmm) return null;
@@ -32,6 +44,7 @@ export function isSeasonallyActive(rule: RecurrenceRule, at = new Date()) {
 
 /** Next calendar date matching fixed/habit weekday rules, starting from `from` (inclusive). */
 export function nextMatchingDate(rule: RecurrenceRule, from: Date): Date {
+  if (isMonthDayRule(rule)) return nextMonthDay(rule.byMonthDay!, from);
   let cursor = startOfDay(from);
   for (let i = 0; i < 400; i++) {
     if (matchesCadenceDay(rule, cursor, from)) return cursor;
@@ -57,6 +70,7 @@ function matchesCadenceDay(rule: RecurrenceRule, day: Date, _anchor: Date): bool
 
 export function advanceFromNow(rule: RecurrenceRule, from = new Date()): Date {
   const base = startOfDay(from);
+  if (isMonthDayRule(rule)) return advanceMonthDay(rule.byMonthDay!, rule.interval, base, base);
   if (rule.frequency === "daily") return addDays(base, rule.interval);
   if (rule.frequency === "weekly") {
     if (rule.mode === "habit") {
@@ -268,6 +282,12 @@ export async function materializeOccurrencesForTask(taskId: string) {
     return upsertSingleOpenOccurrence(taskId, rule, today, dueSince);
   }
 
+  // Day-of-month repeats stay on My Day, marked overdue, until done or skipped.
+  if (isMonthDayRule(rule)) {
+    if (nextDue > today) return null;
+    return upsertSingleOpenOccurrence(taskId, rule, today, nextDue < today ? nextDue : null);
+  }
+
   // fixed: next matching calendar slot, cap 1 pending
   if (nextDue > today) {
     // Future fixed slot — only materialize when it's today
@@ -321,6 +341,7 @@ export async function expireSoftPastOccurrences() {
     // Rolling chips soft-slide in place so pins (and "due but not picked up")
     // stay attached to the same occurrence id across days.
     if (rule?.mode === "rolling") continue;
+    if (isMonthDayRule(rule)) continue;
 
     await prisma.taskOccurrence.update({
       where: { id: occ.id },
@@ -367,7 +388,10 @@ export async function markMissedHardOccurrences() {
     include: { task: { include: { recurrenceRule: true } } },
   });
 
+  let n = 0;
   for (const occ of overdue) {
+    if (isMonthDayRule(occ.task.recurrenceRule)) continue;
+    n++;
     await prisma.taskOccurrence.update({
       where: { id: occ.id },
       data: { status: "missed" },
@@ -410,16 +434,27 @@ export async function markMissedHardOccurrences() {
     }
   }
 
-  return overdue.length;
+  return n;
 }
 
 export type SkipAction = "skip" | "defer" | "snooze";
+
+function isClosedMonthDayOccurrence(occ: {
+  status: string;
+  task: { recurrenceRule: RecurrenceRule | null };
+}) {
+  return isMonthDayRule(occ.task.recurrenceRule) && !(OPEN_STATUSES as string[]).includes(occ.status);
+}
 
 export async function completeOccurrenceAndAdvance(occurrenceId: string) {
   const occ = await prisma.taskOccurrence.findUniqueOrThrow({
     where: { id: occurrenceId },
     include: { task: { include: { recurrenceRule: true } } },
   });
+  // A repeated close must not move a day-of-month schedule again.
+  if (isClosedMonthDayOccurrence(occ)) {
+    return prisma.taskOccurrence.findUniqueOrThrow({ where: { id: occurrenceId } });
+  }
 
   await prisma.taskOccurrence.update({
     where: { id: occurrenceId },
@@ -431,7 +466,7 @@ export async function completeOccurrenceAndAdvance(occurrenceId: string) {
 
   const rule = occ.task.recurrenceRule;
   if (rule) {
-    const next = advanceFromNow(rule, new Date());
+    const next = isMonthDayRule(rule) ? nextMonthDayCycle(rule, occ) : advanceFromNow(rule, new Date());
     await prisma.recurrenceRule.update({
       where: { id: rule.id },
       data: { nextDueAt: next },
@@ -459,9 +494,13 @@ export async function skipOccurrenceAndAdvance(
   if (!occ.skippableSnapshot) {
     throw new Error("HARD_OCCURRENCE");
   }
+  if (isClosedMonthDayOccurrence(occ)) {
+    return prisma.taskOccurrence.findUniqueOrThrow({ where: { id: occurrenceId } });
+  }
 
+  const monthDay = isMonthDayRule(occ.task.recurrenceRule);
   const status =
-    action === "snooze" ? "snoozed" : "skipped";
+    action === "snooze" && !monthDay ? "snoozed" : "skipped";
 
   await prisma.taskOccurrence.update({
     where: { id: occurrenceId },
@@ -474,7 +513,10 @@ export async function skipOccurrenceAndAdvance(
   const rule = occ.task.recurrenceRule;
   if (rule) {
     let next: Date;
-    if (action === "defer") {
+    if (isMonthDayRule(rule)) {
+      // Moving nextDueAt off the chosen day would lose the anchor.
+      next = nextMonthDayCycle(rule, occ);
+    } else if (action === "defer") {
       next =
         opts.deferDays != null
           ? addDays(startOfDay(new Date()), opts.deferDays)

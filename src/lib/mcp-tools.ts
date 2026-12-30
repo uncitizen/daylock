@@ -115,6 +115,7 @@ function serializeTask(t: {
     skippable: boolean;
     alarmPolicy: string;
     byWeekday: number[];
+    byMonthDay?: number | null;
     activeMonths: number[];
     nextDueAt: Date | null;
   } | null;
@@ -144,6 +145,7 @@ function serializeTask(t: {
           skippable: t.recurrenceRule.skippable,
           alarmPolicy: t.recurrenceRule.alarmPolicy,
           byWeekday: t.recurrenceRule.byWeekday,
+          byMonthDay: t.recurrenceRule.byMonthDay ?? null,
           activeMonths: t.recurrenceRule.activeMonths,
           nextDueAt: iso(t.recurrenceRule.nextDueAt),
         }
@@ -162,6 +164,13 @@ const recurrenceJsonSchema = {
       type: "array",
       items: { type: "number" },
       description: "0=Sun … 6=Sat for weekly",
+    },
+    byMonthDay: {
+      type: "integer",
+      minimum: 1,
+      maximum: 31,
+      description:
+        "Day of month for frequency=monthly (mode defaults to fixed). Stays on My Day until done; short months use their last day.",
     },
     skippable: { type: "boolean" },
     alarmPolicy: { type: "string", enum: ["none", "gentle", "panic"] },
@@ -263,6 +272,7 @@ export async function createTask(
       frequency: string;
       interval?: number;
       byWeekday?: number[];
+      byMonthDay?: number;
       skippable?: boolean;
       alarmPolicy?: string;
       activeMonths?: number[];
@@ -670,6 +680,7 @@ export async function getMyDay(userId: string, args: { date?: string }) {
           scheduledStart: iso(item.scheduledStart),
           scheduledEnd: iso(item.scheduledEnd),
           dueSince: iso(item.dueSince),
+          byMonthDay: item.byMonthDay,
           listName: item.listName,
           streamColor: item.streamColor,
           isInbox: item.isInbox,

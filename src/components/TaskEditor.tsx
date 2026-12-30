@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { addMinutes, format, getDay } from "date-fns";
+import { addMinutes, format, getDay, startOfDay } from "date-fns";
+import {
+  MONTH_DAYS,
+  isMonthDayRule,
+  nextMonthDay,
+  ordinalDay,
+  storedDate,
+} from "@/lib/month-day";
 import { clientApi, type RecurrenceInput, type StreamOptions, type Task, type Template } from "@/lib/client-api";
 
 type Mode =
@@ -14,7 +21,7 @@ type Props = {
   onCancel: () => void;
 };
 
-type RepeatKind = "none" | "days" | "every";
+type RepeatKind = "none" | "days" | "monthly" | "every";
 type Strictness = "habit" | "soft" | "hard";
 
 const WEEKDAYS = [
@@ -72,6 +79,9 @@ export function TaskEditor({ mode, onDone, onCancel }: Props) {
   const [unit, setUnit] = useState<"daily" | "weekly" | "monthly">("weekly");
   const [months, setMonths] = useState<number[]>([]);
   const [nextDue, setNextDue] = useState("");
+  const [monthDay, setMonthDay] = useState(new Date().getDate());
+  const [monthInterval, setMonthInterval] = useState(1);
+  const [savedMonthly, setSavedMonthly] = useState<{ day: number; interval: number; due: Date } | null>(null);
   const [repeatTime, setRepeatTime] = useState("");
   const [repeatTouched, setRepeatTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -90,6 +100,20 @@ export function TaskEditor({ mode, onDone, onCancel }: Props) {
     const rule = task.recurrenceRule;
     if (!rule) return;
     setRepeatTime(rule.windowStart ?? "");
+    if (rule.mode === "fixed" && rule.frequency === "monthly") {
+      setRepeat("monthly");
+      setMonthInterval(rule.interval);
+      if (isMonthDayRule(rule)) {
+        setMonthDay(rule.byMonthDay!);
+        if (rule.nextDueAt) {
+          setSavedMonthly({ day: rule.byMonthDay!, interval: rule.interval, due: storedDate(rule.nextDueAt) });
+        }
+      } else if (rule.createdAt) {
+        // Older fixed monthly repeats follow the day they were created.
+        setMonthDay(storedDate(rule.createdAt).getDate());
+      }
+      return;
+    }
     if (rule.mode === "rolling" || rule.frequency === "monthly") {
       setRepeat("every");
       setIntervalN(rule.interval);
@@ -135,6 +159,10 @@ export function TaskEditor({ mode, onDone, onCancel }: Props) {
 
   const stream = options?.streams.find((s) => s.id === listId);
   const goals = stream?.goals ?? [];
+  const monthlyDue =
+    savedMonthly && savedMonthly.day === monthDay && savedMonthly.interval === monthInterval
+      ? savedMonthly.due
+      : nextMonthDay(monthDay, new Date());
 
   function touch<T>(set: (v: T) => void) {
     return (v: T) => {
@@ -158,6 +186,20 @@ export function TaskEditor({ mode, onDone, onCancel }: Props) {
         byWeekday: everyDay ? [] : [...days].sort(),
         skippable: strictness !== "hard",
         alarmPolicy: strictness === "hard" ? "panic" : "none",
+        windowStart,
+        windowEnd,
+        activeMonths: [],
+      };
+    }
+    if (repeat === "monthly") {
+      return {
+        mode: "fixed",
+        frequency: "monthly",
+        interval: monthInterval,
+        byWeekday: [],
+        byMonthDay: monthDay,
+        skippable: true,
+        alarmPolicy: "none",
         windowStart,
         windowEnd,
         activeMonths: [],
@@ -335,6 +377,7 @@ export function TaskEditor({ mode, onDone, onCancel }: Props) {
             [
               ["none", "Once"],
               ["days", "On days"],
+              ["monthly", "Monthly"],
               ["every", "Every N after done"],
             ] as const
           ).map(([id, label]) => (
@@ -416,6 +459,48 @@ export function TaskEditor({ mode, onDone, onCancel }: Props) {
                 {STRICTNESS.find((s) => s.id === strictness)?.hint}
               </span>
             </div>
+          </div>
+        )}
+
+        {repeat === "monthly" && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2">
+                On the
+                <select
+                  className={field}
+                  aria-label="Day of month"
+                  value={monthDay}
+                  onChange={(e) => touch(setMonthDay)(Number(e.target.value))}
+                >
+                  {MONTH_DAYS.map((d) => (
+                    <option key={d} value={d}>
+                      {ordinalDay(d)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                every
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  className={`${field} w-16`}
+                  aria-label="Months between repeats"
+                  value={monthInterval}
+                  onChange={(e) =>
+                    touch(setMonthInterval)(Math.min(365, Math.max(1, Math.trunc(Number(e.target.value)) || 1)))
+                  }
+                />
+                {monthInterval === 1 ? "month" : "months"}
+              </label>
+            </div>
+            <p className="text-xs text-muted">
+              {monthlyDue < startOfDay(new Date()) ? "Overdue since" : "Next:"} {format(monthlyDue, "MMM d, yyyy")}.
+              Shows on My Day and stays until done.
+              {monthDay > 28 && " Shorter months use their last day."}
+            </p>
           </div>
         )}
 

@@ -4,6 +4,7 @@ Web-first personal task manager: **My Day** for today, **Streams** for everythin
 
 - Streams (Kids, Health, Work…) with an importance weight; the board shows want vs got and surfaces the one you're neglecting
 - Soft vs hard recurring tasks (skip or escalate alarms)
+- Monthly repeats on a chosen day (e.g. bills on the 25th) that stay on My Day until done
 - Google Calendar blocks stay locked; set attention to suggest fill-work while waiting
 
 ## Quick start

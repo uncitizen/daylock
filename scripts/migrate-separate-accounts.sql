@@ -254,7 +254,7 @@ WHERE t_old."completedAt" IS NULL
 
 -- Duplicate recurrence rules for user 1
 INSERT INTO recurrence_rules (
-  id, "taskId", mode, frequency, interval, "byWeekday", skippable,
+  id, "taskId", mode, frequency, interval, "byWeekday", "byMonthDay", skippable,
   "alarmPolicy", "windowStart", "windowEnd", "nextDueAt", "activeMonths",
   "pauseUntil", active, "createdAt", "updatedAt"
 )
@@ -265,6 +265,7 @@ SELECT
   rr.frequency,
   rr.interval,
   rr."byWeekday",
+  rr."byMonthDay",
   rr.skippable,
   rr."alarmPolicy",
   rr."windowStart",
@@ -412,7 +413,7 @@ WHERE t_old."completedAt" IS NULL
 
 -- Duplicate recurrence rules for user 2
 INSERT INTO recurrence_rules (
-  id, "taskId", mode, frequency, interval, "byWeekday", skippable,
+  id, "taskId", mode, frequency, interval, "byWeekday", "byMonthDay", skippable,
   "alarmPolicy", "windowStart", "windowEnd", "nextDueAt", "activeMonths",
   "pauseUntil", active, "createdAt", "updatedAt"
 )
@@ -423,6 +424,7 @@ SELECT
   rr.frequency,
   rr.interval,
   rr."byWeekday",
+  rr."byMonthDay",
   rr.skippable,
   rr."alarmPolicy",
   rr."windowStart",

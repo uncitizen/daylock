@@ -9,6 +9,7 @@ import { addDays, startOfDay } from "date-fns";
 import { fromZonedTime } from "date-fns-tz";
 import type { MyDayPatchInput } from "../../packages/api-types";
 import { compareDue } from "../../src/lib/due-order";
+import { isMonthDayRule } from "../../src/lib/month-day";
 import { prisma } from "../db/client";
 import { materializeAllActiveRules, materializeOccurrencesForTask } from "./recurrence";
 
@@ -256,6 +257,9 @@ export async function getMyDay(userId: string, date: Date, timeZone?: string | n
       dueSince: occ.dueSince,
       frequency: occ.task.recurrenceRule?.frequency,
       interval: occ.task.recurrenceRule?.interval,
+      byMonthDay: isMonthDayRule(occ.task.recurrenceRule)
+        ? occ.task.recurrenceRule!.byMonthDay
+        : null,
     })),
     ...items
       .filter((i) => i.refType === MyDayRefType.flex)
