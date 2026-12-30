@@ -777,7 +777,9 @@ export default function MyDayPage() {
                           ? `${timeLabel(item.scheduledStart)}${
                               item.scheduledEnd ? `–${timeLabel(item.scheduledEnd)}` : ""
                             }`
-                          : "Today"}
+                          : item.byMonthDay && item.dueSince
+                            ? "Overdue"
+                            : "Today"}
                         {item.status !== "pending" ? ` · ${item.status}` : ""}
                       </p>
                       {streamPicker(item.taskId, item.listId)}
