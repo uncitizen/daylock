@@ -236,6 +236,8 @@ model RecurrenceRule {
   frequency    String // daily | weekly | monthly
   interval     Int            @default(1)
   byWeekday    Int[] // 0=Sun .. 6=Sat for weekly
+  // Fixed monthly: day of month 1-31. Stays on My Day until done when set.
+  byMonthDay   Int?
   skippable    Boolean        @default(true)
   alarmPolicy  AlarmPolicy    @default(none)
   // Optional daily window "do between HH:MM" (local time strings)

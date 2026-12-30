@@ -1,6 +1,7 @@
 import { MyDayRefType, MyDaySource, OccurrenceStatus } from "@prisma/client";
 import { addDays, differenceInCalendarDays, endOfDay, startOfDay } from "date-fns";
 import { prisma } from "../db/client";
+import { isMonthDayRule } from "../../src/lib/month-day";
 import { setRollingTaskOnMyDay } from "./my-day";
 
 /** Minutes credited for a finished task with no estimate. */
@@ -205,6 +206,8 @@ export async function getStreamsBoard(userId: string, date: Date) {
         repeatMode: t.recurrenceRule?.mode ?? null,
         nextDueAt,
         rollingDue,
+        byMonthDay: isMonthDayRule(t.recurrenceRule) ? t.recurrenceRule!.byMonthDay : null,
+        repeatInterval: t.recurrenceRule?.interval ?? null,
         pinnedToday: pinnedIds.has(t.id),
         createdAt: t.createdAt,
       };

@@ -24,6 +24,8 @@ export const RecurrenceInputSchema = z.object({
   frequency: z.enum(["daily", "weekly", "monthly"]),
   interval: z.number().int().positive().max(365).default(1),
   byWeekday: z.array(z.number().int().min(0).max(6)).optional(),
+  /** Fixed monthly only: day of month. Short months use their last day. */
+  byMonthDay: z.number().int().min(1).max(31).optional().nullable(),
   skippable: z.boolean().default(true),
   alarmPolicy: AlarmPolicySchema.default("none"),
   windowStart: z.string().regex(/^\d{2}:\d{2}$/).optional().nullable(),

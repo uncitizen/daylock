@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { addMinutes, format } from "date-fns";
 import { TaskTitle } from "@/components/TaskTitle";
 import { TrashButton } from "@/components/TrashButton";
+import { MONTH_DAYS, isMonthDayRule, monthDayLabel, ordinalDay } from "@/lib/month-day";
 import { clientApi, type Task, type TaskAnalysis } from "@/lib/client-api";
 
 type RecurrenceMode = "habit" | "rolling" | "fixed";
@@ -26,6 +27,8 @@ export default function InboxPage() {
   const [frequency, setFrequency] = useState<"daily" | "weekly" | "monthly">("daily");
   const [interval, setInterval] = useState(1);
   const [activeMonths, setActiveMonths] = useState<number[]>([]);
+  const [monthDay, setMonthDay] = useState(new Date().getDate());
+  const monthlyFixed = mode === "fixed" && frequency === "monthly";
   const [estimatedMinutes, setEstimatedMinutes] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueTime, setDueTime] = useState(""); // empty = all-day
@@ -126,8 +129,9 @@ export default function InboxPage() {
                 frequency: mode === "habit" ? "daily" : frequency,
                 interval: mode === "habit" ? 1 : interval,
                 byWeekday: frequency === "weekly" ? [1, 2, 3, 4, 5] : [],
-                skippable: mode === "habit" ? true : mode === "fixed" ? skippable : true,
-                alarmPolicy: mode === "fixed" && !skippable ? "panic" : "none",
+                byMonthDay: monthlyFixed ? monthDay : null,
+                skippable: mode === "fixed" && !monthlyFixed ? skippable : true,
+                alarmPolicy: mode === "fixed" && !monthlyFixed && !skippable ? "panic" : "none",
                 activeMonths: mode === "rolling" ? activeMonths : [],
               },
             }
@@ -411,7 +415,28 @@ export default function InboxPage() {
               </div>
             )}
 
-            {mode === "fixed" && (
+            {monthlyFixed && (
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2">
+                  On the
+                  <select
+                    aria-label="Day of month"
+                    className="rounded border border-line bg-paper px-2 py-1"
+                    value={monthDay}
+                    onChange={(e) => setMonthDay(Number(e.target.value))}
+                  >
+                    {MONTH_DAYS.map((d) => (
+                      <option key={d} value={d}>
+                        {ordinalDay(d)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <span className="text-xs text-muted">Stays on My Day until done</span>
+              </div>
+            )}
+
+            {mode === "fixed" && !monthlyFixed && (
               <div className="flex flex-wrap gap-3">
                 <label className="flex items-center gap-2">
                   <input
@@ -528,7 +553,9 @@ export default function InboxPage() {
                     onError={setError}
                   />
                   <p className="text-xs text-muted">
-                    {t.recurrenceRule
+                    {t.recurrenceRule && isMonthDayRule(t.recurrenceRule)
+                      ? monthDayLabel(t.recurrenceRule.byMonthDay!, t.recurrenceRule.interval).toLowerCase()
+                      : t.recurrenceRule
                       ? `${t.recurrenceRule.mode} · every ${t.recurrenceRule.interval} ${t.recurrenceRule.frequency}`
                       : t.estimatedMinutes
                         ? `flex · ${t.estimatedMinutes}m`

@@ -8,6 +8,7 @@ import { TrashButton } from "@/components/TrashButton";
 import { TaskChecklist } from "@/components/TaskChecklist";
 import { StreamDots, guessStream, type StreamOption } from "@/components/StreamDots";
 import { TaskEditor } from "@/components/TaskEditor";
+import { monthDayLabel, storedDate } from "@/lib/month-day";
 import {
   clientApi,
   type StreamCard,
@@ -53,7 +54,10 @@ function EditButton({ onClick, active }: { onClick: () => void; active: boolean 
 
 function taskMeta(t: StreamTask) {
   const parts: string[] = [];
-  if (t.repeatMode) parts.push(`repeats · ${t.repeatMode}`);
+  if (t.byMonthDay) {
+    parts.push(monthDayLabel(t.byMonthDay, t.repeatInterval ?? 1).toLowerCase());
+    if (t.nextDueAt) parts.push(`due ${format(storedDate(t.nextDueAt), "MMM d")}`);
+  } else if (t.repeatMode) parts.push(`repeats · ${t.repeatMode}`);
   if (t.repeatMode === "rolling") {
     if (t.rollingDue) parts.push("ready");
     else if (t.nextDueAt) parts.push(`next ${format(new Date(t.nextDueAt), "MMM d")}`);

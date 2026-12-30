@@ -1,6 +1,12 @@
 import { requireUser, jsonOk, jsonError } from "@/lib/api";
 import { CompleteTaskSchema } from "@api-types";
-import { completeFlexTask, completeOccurrence, getTaskForUser } from "@server/domain/tasks";
+import {
+  completeFlexTask,
+  completeOccurrence,
+  completeOpenOccurrence,
+  getTaskForUser,
+} from "@server/domain/tasks";
+import { isMonthDayRule } from "@/lib/month-day";
 import { prisma } from "@server/db/client";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -29,6 +35,12 @@ export async function POST(req: Request, ctx: Ctx) {
 
   const task = await getTaskForUser(id, authResult.userId);
   if (!task) return jsonError("Not found", 404);
+  // Closing the whole task would end a monthly repeat for good.
+  if (isMonthDayRule(task.recurrenceRule)) {
+    const occurrence = await completeOpenOccurrence(id);
+    if (!occurrence) return jsonError("Nothing is due yet for this task", 409);
+    return jsonOk({ occurrence });
+  }
   const updated = await completeFlexTask(id);
   return jsonOk({ task: updated });
 }

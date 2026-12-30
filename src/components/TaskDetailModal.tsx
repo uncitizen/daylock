@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { format } from "date-fns";
 import { TaskEditor } from "./TaskEditor";
+import { isMonthDayRule, monthDayLabel, storedDate } from "@/lib/month-day";
 import { clientApi, type Task } from "@/lib/client-api";
 
 type Props = {
@@ -210,6 +212,24 @@ export function TaskDetailModal({ taskId, mode: initialMode = "view", onClose, o
                     <span className="font-medium">Goal</span>
                     <span className="text-muted">{goalTitle}</span>
                   </div>
+                )}
+                {task.recurrenceRule && isMonthDayRule(task.recurrenceRule) && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium">Repeats</span>
+                      <span className="text-muted">
+                        {monthDayLabel(task.recurrenceRule.byMonthDay!, task.recurrenceRule.interval)}
+                      </span>
+                    </div>
+                    {task.recurrenceRule.nextDueAt && (
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium">Due</span>
+                        <span className="text-accent">
+                          {format(storedDate(task.recurrenceRule.nextDueAt), "MMM d, yyyy")}
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
                 {task.dueAt && (
                   <div className="flex items-center justify-between">

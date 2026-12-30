@@ -215,6 +215,7 @@ export type TimelineItem =
       dueSince?: string | null;
       frequency?: string;
       interval?: number;
+      byMonthDay?: number | null;
     }
   | {
       type: "flex";
@@ -304,6 +305,8 @@ export type Task = {
     windowStart?: string | null;
     windowEnd?: string | null;
     byWeekday: number[];
+    byMonthDay?: number | null;
+    createdAt?: string;
     activeMonths: number[];
     nextDueAt?: string | null;
   } | null;
@@ -323,6 +326,9 @@ export type StreamTask = {
   nextDueAt?: string | null;
   /** Rolling and nextDueAt ≤ today (ready to pick up). */
   rollingDue?: boolean;
+  /** Day of month for fixed monthly repeats. */
+  byMonthDay?: number | null;
+  repeatInterval?: number | null;
   pinnedToday: boolean;
   createdAt: string;
 };
@@ -366,6 +372,7 @@ export type RecurrenceInput = {
   frequency: "daily" | "weekly" | "monthly";
   interval: number;
   byWeekday: number[];
+  byMonthDay?: number | null;
   skippable: boolean;
   alarmPolicy: "none" | "gentle" | "panic";
   windowStart?: string | null;

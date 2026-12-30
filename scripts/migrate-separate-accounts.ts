@@ -260,6 +260,7 @@ async function executeMigration(plan: MigrationPlan) {
                 frequency: task.recurrenceRule.frequency,
                 interval: task.recurrenceRule.interval,
                 byWeekday: task.recurrenceRule.byWeekday,
+                byMonthDay: task.recurrenceRule.byMonthDay,
                 skippable: task.recurrenceRule.skippable,
                 alarmPolicy: task.recurrenceRule.alarmPolicy,
                 windowStart: task.recurrenceRule.windowStart,
